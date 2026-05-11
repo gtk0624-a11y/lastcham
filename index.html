@@ -631,9 +631,30 @@ let STATE = {
 };
 
 function dbLoad() {
+  // 1. localStorage에서 기존 데이터 로드
   try {
     const raw = localStorage.getItem(DB_KEY);
     if (raw) Object.assign(DB, JSON.parse(raw));
+  } catch(e) {}
+
+  // 2. URL 파라미터에서 지도안·학교정보 읽기 (QR 접속 시)
+  try {
+    const params = new URLSearchParams(location.search);
+    const d = params.get('d');
+    if (d) {
+      const parsed = JSON.parse(decodeURIComponent(atob(d)));
+      // 지도안: URL 데이터로 덮어쓰기 (관리자가 최신 등록한 것 반영)
+      if (parsed.lessons && parsed.lessons.length > 0) {
+        // 기존 localStorage 지도안과 병합 (URL 것 우선)
+        const urlIds = new Set(parsed.lessons.map(l => l.id));
+        const localOnly = DB.lessons.filter(l => !urlIds.has(l.id));
+        DB.lessons = [...parsed.lessons, ...localOnly];
+      }
+      // 학교 정보도 URL 것으로 업데이트
+      if (parsed.info) {
+        DB.info = { ...DB.info, ...parsed.info };
+      }
+    }
   } catch(e) {}
 }
 function dbSave() {
@@ -1202,8 +1223,27 @@ function switchQR(m) {
   makeQR();
 }
 function makeQR() {
-  let url = window.location.href.split('?')[0];
-  if (STATE.qrMode !== 'all') url += '?type=' + STATE.qrMode;
+  // 지도안 데이터(PDF 제외)를 URL에 인코딩해서 QR에 포함
+  const base = window.location.href.split('?')[0];
+  const params = new URLSearchParams();
+  if (STATE.qrMode !== 'all') params.set('type', STATE.qrMode);
+
+  // 지도안 데이터 압축 (PDF B64 제외, 핵심 정보만)
+  const lessonsSlim = DB.lessons.map(l => ({
+    id:l.id, teacher:l.teacher, grade:l.grade, cls:l.cls,
+    subject:l.subject, unit:l.unit, goal:l.goal||'',
+    time:l.time, room:l.room
+  }));
+  const infoSlim = DB.info;
+
+  if (lessonsSlim.length > 0) {
+    try {
+      const packed = btoa(encodeURIComponent(JSON.stringify({ lessons:lessonsSlim, info:infoSlim })));
+      params.set('d', packed);
+    } catch(e) {}
+  }
+
+  const url = base + (params.toString() ? '?' + params.toString() : '');
   const box = document.getElementById('qr-box'); box.innerHTML = '';
   QRCode.toCanvas(document.createElement('canvas'), url, { width:168, margin:1, color:{dark:'#2C2040',light:'#fff'} }, (err, canvas) => {
     if (err) { box.textContent = 'QR 실패'; return; }
